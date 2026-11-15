@@ -1,0 +1,40 @@
+(in-package :mbedtls)
+
+(defun test-socket-writes ()
+  "Force partial sends, a retry and a failed send through the public stream writers."
+  (dolist (type '(plain-stream ssl-stream))
+    (let* ((stream (allocate-instance (find-class type)))
+           (name (if (eq type 'plain-stream) 'mbedtls-net-send 'mbedtls-ssl-write))
+           (original (symbol-function name))
+           (source (make-array 50000 :element-type '(unsigned-byte 8)
+                              :initial-contents (loop for i below 50000 collect (mod i 251))))
+           (received (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+           (calls 0))
+      (setf (slot-value stream 'socket) (null-pointer))
+      (unwind-protect
+           (progn
+             (setf (symbol-function name)
+                   (lambda (socket pointer size)
+                     (declare (ignore socket))
+                     (assert (<= size MBEDTLS_SSL_MAX_CONTENT_LEN))
+                     (if (= (incf calls) 2) MBEDTLS_ERR_SSL_WANT_WRITE
+                         (let ((count (min size 173)))
+                           (dotimes (i count)
+                             (vector-push-extend (mem-aref pointer :uint8 i) received))
+                           count))))
+             (assert (= (length source) (write-to-stream stream source)))
+             (assert (equalp source received))
+             (setf (fill-pointer received) 0)
+             (let* ((text "Route à São Miguel") (expected (babel:string-to-octets text :encoding :utf-8)))
+               (assert (= (length expected) (write-to-stream stream text)))
+               (assert (equalp expected received))))
+        (setf (symbol-function name) original))))
+  (let ((stream (allocate-instance (find-class 'plain-stream))))
+    (setf (slot-value stream 'socket) (null-pointer))
+    (with-foreign-object (pointer :uint8)
+           (dolist (result (list 0 MBEDTLS_ERR_NET_SEND_FAILED))
+             (assert (handler-case
+                         (progn (write-all-bytes stream pointer 1
+                                  (lambda (&rest args) (declare (ignore args)) result) 1 "fixture") nil)
+                       (stream-write-error () t))))))
+  (format t "~&Partial socket writes, retries, UTF-8 and no-progress failures passed.~%"))
