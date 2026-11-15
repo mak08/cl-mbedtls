@@ -648,69 +648,46 @@ Must accept a timeout argument.")
 (defgeneric write-to-stream (stream data))
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(defun write-all-bytes (stream pointer length sender chunk-size location)
+  "Send the complete buffer, advancing only by bytes accepted by the blocking socket."
+  (loop with offset = 0
+        while (< offset length)
+        for size = (min chunk-size (- length offset))
+        for result = (funcall sender (socket stream) (inc-pointer pointer offset) size)
+        do (cond ((plusp result)
+                  (when (> result size)
+                    (error 'stream-write-error :peer stream :location location
+                           :message "Socket accepted more bytes than supplied"))
+                  (incf offset result))
+                 ((or (= result MBEDTLS_ERR_SSL_WANT_READ)
+                      (= result MBEDTLS_ERR_SSL_WANT_WRITE)))
+                 (t (error 'stream-write-error :peer stream :location location
+                           :message (format nil "Write stopped after ~d of ~d bytes: ~a"
+                                            offset length
+                                            (if (zerop result) "socket made no progress"
+                                                (mbedtls-error-text result))))))
+        finally (return offset)))
+
 (defmethod write-to-stream ((stream ssl-stream) (data string))
-  (loop
-     :for k :by MBEDTLS_SSL_MAX_CONTENT_LEN
-     :while (< k (length data))
-     :do (let* ((chunk (subseq data k  (min (+ k MBEDTLS_SSL_MAX_CONTENT_LEN) (length data)))))
-           (with-foreign-string ((buf buflen) chunk)
-             (let ((res (mbedtls-ssl-write (socket stream) buf buflen)))
-               (unless (eql res buflen)
-                 (log2:trace "mbedtls_ssl_write returned ~a" res)
-                 (error 'stream-write-error
-                        :location "write-to-stream ssl"
-                        :peer stream
-                        :message (mbedtls-error-text res)))))))
-  (log2:trace "Wrote ~a bytes" (length data))
-  (length data))
+  (write-to-stream stream (babel:string-to-octets data :encoding :utf-8)))
 
 (defmethod write-to-stream ((stream ssl-stream) (data vector))
-  (loop
-     :for k :by MBEDTLS_SSL_MAX_CONTENT_LEN
-     :while (<  k (length data))
-     :do (let ((chunk (subseq data k  (min (+ k MBEDTLS_SSL_MAX_CONTENT_LEN) (length data)))))
-           (with-foreign-array (c-chunk chunk :uint8)
-             (let ((res
-                    (mbedtls-ssl-write (socket stream) c-chunk (length chunk))))
-               (unless (eql res (length chunk))
-                 (log2:trace "mbedtls_ssl_write returned ~a" res)
-                 (error 'stream-write-error
-                        :location "write-to-stream ssl"
-                        :peer stream
-                        :message (mbedtls-error-text res)))))))
-  (log2:trace "Wrote ~a bytes" (length data))
-  (length data))
+  (with-foreign-array (buffer data :uint8)
+    (write-all-bytes stream buffer (length data) #'mbedtls-ssl-write
+                     MBEDTLS_SSL_MAX_CONTENT_LEN "write-to-stream ssl")))
 
 (defmethod write-to-stream ((stream plain-stream) (data string))
-  (log2:trace "Writing ~a bytes" (length data))
-  (with-foreign-string ((buf buflen) data)
-    (let ((res
-           (mbedtls-net-send (socket stream) buf buflen)))
-      (unless (eql res buflen)
-        (error 'stream-write-error
-               :location "write-to-stream plain"
-               :message (mbedtls-error-text res)))
-      (log2:trace "Wrote ~a bytes, returning ~a" (length data) res)
-      (length data))))
+  (write-to-stream stream (babel:string-to-octets data :encoding :utf-8)))
 
 (defmethod write-to-stream ((stream plain-stream) (data vector))
-  (log2:trace "Writing ~a chars" (length data))
-  ;; What does Babel give us?
-  ;; (assert (equal (array-element-type data) '(unsigned-byte 8))) 
-  (with-foreign-array (c-data data :uint8)
-    (let ((res
-           (mbedtls-net-send (socket stream) c-data (length data))))
-      (unless (eql res (length data))
-        (error 'stream-write-error
-               :location "write-to-stream plain"
-               :peer stream
-               :message (mbedtls-error-text res)))
-      (log2:trace "Wrote ~a chars, returning ~a" (length data) res)
-      res)))
+  (with-foreign-array (buffer data :uint8)
+    (write-all-bytes stream buffer (length data) #'mbedtls-net-send
+                     MBEDTLS_SSL_MAX_CONTENT_LEN "write-to-stream plain")))
 
 (defmethod write-to-stream ((s stream) (data vector))
   (log2:trace "Wrote ~a bytes" (length data))
-  (format s "~a" (map 'string #'code-char data)))
+  (write-string (map 'string #'code-char data) s)
+  (length data))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 (defgeneric close-socket (stream))

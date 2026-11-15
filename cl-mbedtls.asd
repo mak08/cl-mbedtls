@@ -7,7 +7,7 @@
 (defsystem "cl-mbedtls"
   :description "mbedTLS bindings"
   :default-component-class cl-source-file.cl
-  :depends-on ("bordeaux-threads" "cl-utilities" "log2" "makros")
+  :depends-on ("babel" "bordeaux-threads" "cl-utilities" "log2" "makros")
   :serial t
   :components ((:file "package")
                ;; Define & load lxternal library 
