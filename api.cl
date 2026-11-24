@@ -13,7 +13,6 @@
 ;;;  - keepalive support
 ;;;    - there is currently no way to use distinct timeouts for reading initial request data and
 ;;;      for subsequent requests on SSL sockets. Ideally, we don't want to wait very long for the first request. 
-;;;  - Add support for non-blocking I/O, currently only blocking I/O is supported
 ;;;  - Check for memory leaks related to SSL initialization
 ;;;    - Does CFFI free /return values/ of type string automatically?
 
@@ -93,7 +92,12 @@
 ;;; Streams
 
 (defclass socket-stream ()
-  ((socket :reader socket :initarg :socket)
+  ((nonblocking-p :accessor nonblocking-p :initform nil)
+   (io-state :accessor io-state :initform :open)
+   (read-closure :accessor read-closure :initform nil)
+   (read-needs-write-p :accessor read-needs-write-p :initform nil)
+   (pending-write :accessor pending-write :initform nil)
+   (socket :reader socket :initarg :socket)
    (peer :reader peer :initarg :peer)
    ;; keepalive read timeout - 30s
    (keepalive :reader keepalive :initarg :keepalive :initform 30000)
@@ -150,7 +154,8 @@
 ;;; Servers
 
 (defclass socket-server ()
-  ((server-host :reader server-host :initarg :host)
+  ((nonblocking-p :accessor nonblocking-p :initform nil)
+   (server-host :reader server-host :initarg :host)
    (server-port :reader server-port :initarg :port)
    (keepalive :reader keepalive :initarg :keepalive :initform 10000)
    (server-socket :reader server-socket :initarg :socket)))
@@ -721,6 +726,7 @@ Must accept a timeout argument.")
 (defmethod deallocate ((ssl-env ssl-env))
   (log2:debug "Destroy SSL context")
   ;; Do NOT deallocate the ssl-env-config. It is managed by the server!
+  (mbedtls-ssl-free (ssl-env-ssl ssl-env))
   (foreign-free (ssl-env-ssl ssl-env)))
 
 (defun create-ssl-config (cert pkey entropy-custom debug-function debug-threshold)

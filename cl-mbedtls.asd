@@ -8,6 +8,7 @@
   :description "mbedTLS bindings"
   :default-component-class cl-source-file.cl
   :depends-on ("babel" "bordeaux-threads" "cl-utilities" "log2" "makros")
+  :in-order-to ((test-op (test-op "cl-mbedtls/tests")))
   :serial t
   :components ((:file "package")
                ;; Define & load lxternal library 
@@ -31,7 +32,19 @@
                (:file "ciphersuites")
                ;; Lisp programming API
                (:file "api")
+               (:file "nonblocking")
                (:file "module-initialization")))
 
 ;;; EOF
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defsystem "cl-mbedtls/tests"
+  :depends-on ("cl-mbedtls")
+  :default-component-class cl-source-file.cl
+  :serial t
+  :components ((:file "tests/socket-write-tests")
+               (:file "tests/nonblocking-tests"))
+  :perform (test-op (operation system)
+             (declare (ignore operation system))
+             (uiop:symbol-call :mbedtls :test-socket-writes)
+             (uiop:symbol-call :mbedtls :test-nonblocking)))
