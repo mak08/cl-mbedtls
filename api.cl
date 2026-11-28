@@ -179,15 +179,14 @@
 (defstruct ssl-config conf cache entropy ctr-drbg ciphers)
 
 (defparameter *default-ssl-net-send-function*
-  *net-send-function*
-  ;; (callback net-send)
-  "The send function installed by ACCEPT if the send_fn keyword is not used.")
+  nil
+  "The send function installed by ACCEPT if the send_fn keyword is not used.
+NIL selects mbedtls_net_send, resolved at call time (addresses saved in an image are stale).")
 
 (defparameter *default-ssl-net-recv-function*
-  ;; *net-recv-timeout-function*
-  (callback net-recv-timeout)
+  nil
   "The recv function installed by ACCEPT if the recv_fn keyword is not used.
-Must accept a timeout argument.")
+Must accept a timeout argument. NIL selects the net-recv-timeout callback, resolved at call time.")
 
 (defvar *ciphersuites* (get-ciphers))
 (defvar *ciphersuite-names* (map 'vector #'mbedtls-ssl-get-ciphersuite-name *ciphersuites*))
@@ -235,8 +234,8 @@ Must accept a timeout argument.")
       (make-instance 'plain-stream :socket client-socket :peer peer :keepalive (keepalive server)))))
 
 (defmethod accept ((server ssl-socket-server))
-  (let ((send-fn *default-ssl-net-send-function*)
-        (recv-fn *default-ssl-net-recv-function*))
+  (let ((send-fn (or *default-ssl-net-send-function* *net-send-function*))
+        (recv-fn (or *default-ssl-net-recv-function* (callback net-recv-timeout))))
     (multiple-value-bind (client-socket peer)
         (%accept server)
       (when client-socket
